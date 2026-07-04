@@ -103,7 +103,6 @@ class CryptSetupRunner():
 	def run(self):
 		changes_made = False
 		for config_line in self._config:
-			print(config_line)
 			changes_made = self._run(config_line) or changes_made
 		if changes_made and (not self._args.execute_no_hooks):
 			self._execute_global_hook()
