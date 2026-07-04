@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 #	jbin - Joe's miscellaneous scripts, tools and configs
 #	cryptsetup-late: Perform late cryptsetup (not during boot time)
-#	Copyright (C) 2024-2024 Johannes Bauer
+#	Copyright (C) 2024-2026 Johannes Bauer
 #
 #	This file is part of jbin.
 #
@@ -46,7 +46,10 @@ class CryptSetupRunner():
 				if len(parts) < 4:
 					print("Unparsable line {lineno}: {line} -- expected 4 arguments.", file = sys.stderr)
 
-				config.append(self.ConfigLine(*parts[:4]))
+				parts = parts[:4]
+				parts[3] = parts[3].split(",")
+
+				config.append(self.ConfigLine(*parts))
 		return config
 
 	def _device_open(self, name: str) -> bool:
@@ -55,7 +58,11 @@ class CryptSetupRunner():
 
 	def _attempt_cryptsetup(self, config_line: str) -> bool:
 		print(f"Now opening: {config_line.mapper_name} from source device {config_line.src_dev}")
-		result = subprocess.run([ "cryptsetup", "luksOpen", config_line.src_dev, config_line.mapper_name ], check = False)
+		cmd = [ "cryptsetup", "luksOpen" ]
+		if "discard" in config_line.options:
+			cmd += [ "--allow-discards" ]
+		cmd += [ config_line.src_dev, config_line.mapper_name ]
+		result = subprocess.run(cmd, check = False)
 		if result.returncode == 0:
 			print(f"Successfully set up {config_line.mapper_name}")
 			return True
@@ -96,8 +103,9 @@ class CryptSetupRunner():
 	def run(self):
 		changes_made = False
 		for config_line in self._config:
+			print(config_line)
 			changes_made = self._run(config_line) or changes_made
-		if changes_made:
+		if changes_made and (not self._args.execute_no_hooks):
 			self._execute_global_hook()
 
 			# Reload systemctl in case we have new home directories exposed now
@@ -108,6 +116,7 @@ class CryptSetupRunner():
 
 parser = FriendlyArgumentParser(description = "Sets up cryptsetup mapping and runs user-specific hooks afterwards.")
 parser.add_argument("-c", "--config-filename", metavar = "filename", default = "/etc/crypttab.late", help = "Configuration file to read. Same format as crypttab. Defaults to %(default)s.")
+parser.add_argument("-n", "--execute-no-hooks", action = "store_true", help = "Execute no hooks at all, even if there were successfully unlocked disks")
 parser.add_argument("-H", "--user-hook-name", metavar = "filename", default = "~/.local/bin/cryptsetup-late-hook", help = "For each user, this hook is executed after changes were made (under the specific users' account). Defaults to %(default)s.")
 parser.add_argument("-g", "--global-hook-name", metavar = "filename", default = "/root/.local/bin/cryptsetup-global-hook", help = "When this file exists and changes were made, this script is executed as the current user (typically root), before user hooks are run. Defaults to %(default)s.")
 args = parser.parse_args(sys.argv[1:])
