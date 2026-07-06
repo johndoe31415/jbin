@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 #	jbin - Joe's miscellaneous scripts, tools and configs
 #	screencap: Use ffmpeg to record the screen
-#	Copyright (C) 2025-2025 Johannes Bauer
+#	Copyright (C) 2025-2026 Johannes Bauer
 #
 #	This file is part of jbin.
 #
@@ -102,12 +102,13 @@ class ScreenCapture():
 	def run(self):
 		if (not self._args.force) and os.path.exists(self._args.output_file):
 			raise FileExistsError(f"Refusing to overwrite: {self._args.output_file}")
+		display = os.getenv("DISPLAY") or ":0.0"
 		cmd = [ "ffmpeg" ]
 		cmd += [ "-y" ]
 		cmd += [ "-video_size", f"{self.size_offset.width}x{self.size_offset.height}" ]
 		cmd += [ "-framerate", "25" ]
 		cmd += [ "-f", "x11grab" ]
-		cmd += [ "-i", f":0.0+{self.size_offset.x},{self.size_offset.y}" ]
+		cmd += [ "-i", f"{display}+{self.size_offset.x},{self.size_offset.y}" ]
 		if self._args.capture_audio:
 			cmd += [ "-f", "pulse" ]
 			cmd += [ "-ac", "2" ]
