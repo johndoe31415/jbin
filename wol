@@ -21,31 +21,32 @@
 #	Johannes Bauer <JohannesBauer@gmx.de>
 
 if [ "$1" == "" ]; then
-	echo "$0 [Hostname]"
+	echo "$0 [hostname]"
 	echo
 	echo "Retrieves the MAC-address of the hostname from the DNS TXT record and performs"
-	echo "wakeonlan."
+	echo "wakeonlan on that MAC address."
 	exit 1
 fi
 
+HOSTNAME="$1"
 which wakeonlan >/dev/null 2>&1
 if [ "$?" != "0" ]; then
 	echo "wakeonlan is not installed."
 	exit 1
 fi
 
-IP=`host -t A "$1"  | grep ' has address ' | head -n 1 | awk -F ' has address ' '{print $2}'`
+IP=`host -t A "$HOSTNAME"  | grep ' has address ' | head -n 1 | awk -F ' has address ' '{print $2}'`
 if [ "$IP" == "" ]; then
-	echo "Error retrieving IP for $1"
+	echo "Error retrieving IP for $HOSTNAME"
 	exit 1
 fi
 
-MAC=`host -t TXT "$1"  | grep 'descriptive text "MAC ' | awk -F 'MAC ' '{print $2}' | awk -F '"' '{print $1}'`
+MAC=$(host -t TXT "$HOSTNAME"  | grep 'descriptive text "MAC=' | awk -F 'MAC=' '{print $2}' | awk -F '"' '{print $1}')
 if [ "$MAC" == "" ]; then
-	echo "Error retrieving MAC for $1"
+	echo "Error retrieving MAC for $HOSTNAME"
 	exit 1
 fi
 
-echo "Waking IP $IP with MAC $MAC"
+echo "Waking ${HOSTNAME} at IP ${IP} with MAC ${MAC}"
 wakeonlan -i "$IP" "$MAC" >/dev/null 2>&1
 wakeonlan -i "255.255.255.255" "$MAC" >/dev/null 2>&1
