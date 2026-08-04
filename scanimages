@@ -31,9 +31,11 @@ import collections
 import socket
 import time
 import signal
+import tempfile
 import multiprocessing
 import concurrent.futures
 from FriendlyArgumentParser import FriendlyArgumentParser
+from CmdlineEscape import CmdlineEscape
 
 class ScanImagesApplication():
 	def __init__(self, args):
@@ -43,6 +45,14 @@ class ScanImagesApplication():
 	@property
 	def config_filename(self):
 		return os.path.expanduser(self._args.config)
+
+	@property
+	def create_pdf(self) -> bool:
+		return "pdf" in self._profile
+
+	@property
+	def pdf_filename(self):
+		return f"{self._args.prefix}.pdf"
 
 	@property
 	def profile_name(self):
@@ -74,15 +84,30 @@ class ScanImagesApplication():
 		os.makedirs(os.path.dirname(self.config_filename), exist_ok = True)
 		config = collections.OrderedDict((
 			("default", collections.OrderedDict((
-				("device",				"devicename:001"),
+				("device",				"fujitsu:ScanSnap iX500:9768"),
 				("format",				"png"),
-				("options",				[ "--resolution", "600", "--mode", "Color", "-x", "210", "-y", "297" ]),
-			))),
-			("foo", collections.OrderedDict((
-				("device",				"multipager:001"),
-				("format",				"jpg"),
-				("options",				[ "--resolution", "150", "--mode", "Gray", "-x", "210", "-y", "297" ]),
 				("multipage",			True),
+				("scanimage_options",		[ "--source", "ADF Duplex", "--mode", "Gray", "--resolution", "150" ]),
+			))),
+			("deskew-pdf", collections.OrderedDict((
+				("device",								"fujitsu:ScanSnap iX500:9768"),
+				("format",								"png"),
+				("multipage",							True),
+				("scanimage_options",					[ "--source", "ADF Duplex", "--mode", "Gray", "--resolution", "150" ]),
+				("imagemagick_postprocess_options",		[ "-colorspace", "Gray", "-set", "option:deskew:auto-crop", "true", "-deskew", "40%", "-contrast-stretch", "1%x1%", "-sigmoidal-contrast", "5x35%" ]),
+				("pdf", collections.OrderedDict((
+					("preprocess", collections.OrderedDict((
+						("imagemagick_options",		[ "-units", "PixelsPerInch", "-resample", "96" ]),
+						("format",					"jpg"),
+					))),
+					("img2pdf_options", [ "--pagesize", "A4" ]),
+				))),
+			))),
+			("color-docscan", collections.OrderedDict((
+				("device",				"brother4:bus4;dev1"),
+				("format",				"png"),
+				("multipage",			True),
+				("scanimage_options",	[ "--source", "Automatic Document Feeder(left aligned,Duplex)", "--mode", "24bit Color", "--resolution", "300", "-x", "210", "-y", "297" ]),
 			))),
 		))
 		with open(self.config_filename, "w") as f:
@@ -90,17 +115,36 @@ class ScanImagesApplication():
 			f.write("\n")
 		print(f"Created configuration: {self.config_filename}")
 
-	def _execute_job(self, job: dict):
-		comment = json.dumps(job["metadata"])
-		cmd = [ "convert", "-comment", comment, job["src"], job["dst"] ]
-		run_result = subprocess.run(cmd, start_new_session = True)
-		if run_result.returncode != 0:
-			print(f"Warning: conversion failed with returncode {run_result.returncode}, file is probably not saved! Command was: {' '.join(cmd)}")
-		#subprocess.run([ "sleep", "10" ], start_new_session = True)
-		os.unlink(job["src"])
-		with contextlib.suppress(OSError):
-			os.rmdir(os.path.dirname(job["src"]))
-		self._job_count -= 1
+	def _exec_job_convert_to_output_image(self, job: dict):
+		try:
+			comment = json.dumps(job["metadata"])
+			cmd = [ "convert" ]
+			cmd += [ "-comment", comment ]
+			cmd += self._profile.get("imagemagick_postprocess_options", [ ])
+			cmd += [ job["src"], job["dst"] ]
+			if self._args.verbose >= 2:
+				print(f"Running: {CmdlineEscape().cmdline(cmd)}")
+			run_result = subprocess.run(cmd, start_new_session = True)
+			if run_result.returncode != 0:
+				print(f"Warning: conversion failed with returncode {run_result.returncode}, file is probably not saved! Command was: {CmdlineEscape().cmdline(cmd)}")
+				return
+			if self._args.preserve_tempfiles:
+				return
+			#subprocess.run([ "sleep", "10" ], start_new_session = True)
+			os.unlink(job["src"])
+			with contextlib.suppress(OSError):
+				os.rmdir(os.path.dirname(job["src"]))
+		finally:
+			self._job_count -= 1
+
+	def _exec_job_postprocess_for_pdf(self, job: dict):
+		try:
+			cmd = [ "convert" ]
+			cmd += self._profile["pdf"]["preprocess"]["imagemagick_options"]
+			cmd += [ job["src"], job["dst"] ]
+			subprocess.run(cmd, start_new_session = True)
+		finally:
+			self._job_count -= 1
 
 	def _get_destination_filename(self, page_no: int):
 		destination_filename = f"{self._args.prefix}_{page_no:03d}.{self._profile['format']}"
@@ -130,7 +174,7 @@ class ScanImagesApplication():
 			cmd += [ f"--batch={source_dir}/source_%05d.png" ]
 		else:
 			cmd += [ "-o", "{source_dir}/source.png" ]
-		cmd += self._profile.get("options", [ ])
+		cmd += self._profile.get("scanimage_options", [ ])
 		returncode = subprocess.run(cmd, check = False)
 
 		scanned_source_files = [ f"{source_dir}/{filename}" for filename in sorted(os.listdir(source_dir)) ]
@@ -143,7 +187,7 @@ class ScanImagesApplication():
 				"dst": self._get_destination_filename(target_page_no),
 				"metadata": dict(metadata),
 			}
-			self._tpe.submit(self._execute_job, job)
+			self._tpe.submit(self._exec_job_convert_to_output_image, job)
 		self._job_count += len(scanned_source_files)
 		self._total_pages += len(scanned_source_files)
 
@@ -157,19 +201,62 @@ class ScanImagesApplication():
 				signal.signal(signal.SIGINT, signal.SIG_IGN)
 				print()
 
-			last_job_count = None
-			while self._job_count > 0:
-				current_job_count = self._job_count
-				if (current_job_count > 0) and (last_job_count != current_job_count):
-					print(f"Exiting, please wait for {current_job_count} remaining image conversions to finish...")
-					last_job_count = current_job_count
-				time.sleep(0.25)
+			self._wait_jobs_finish("Exiting, converting remaining pages")
+			if self.create_pdf:
+				self._do_create_pdf()
 			self._tpe.shutdown(wait = True, cancel_futures = False)
 		with contextlib.suppress(OSError):
 			os.rmdir("/tmp/scanimages")
 
+	def _wait_jobs_finish(self, msg = None):
+		last_job_count = None
+		while self._job_count > 0:
+			current_job_count = self._job_count
+			if (current_job_count > 0) and (last_job_count != current_job_count):
+				if msg is not None:
+					print(f"{msg}. {current_job_count} jobs pending...")
+				last_job_count = current_job_count
+			time.sleep(0.25)
+
+	def _do_create_pdf(self):
+		print(f"Creating PDF {self.pdf_filename} out of {self._total_pages} pages.")
+		infiles_original = [ self._get_destination_filename(page_no) for page_no in range(1, self._total_pages + 1) ]
+
+		self._wait_jobs_finish()
+		with tempfile.TemporaryDirectory() as tmpdir:
+			if "preprocess" in self._profile["pdf"]:
+				pdf_sources = [ ]
+				for (fileno, scanned_filename) in enumerate(infiles_original):
+					job = {
+						"src": scanned_filename,
+						"dst": f"{tmpdir}/{fileno}.{self._profile['pdf']['preprocess']['format']}",
+					}
+					self._tpe.submit(self._exec_job_postprocess_for_pdf, job)
+					pdf_sources.append(job["dst"])
+				self._job_count += len(infiles_original)
+				self._wait_jobs_finish("Preprocessing files for PDF generation")
+			else:
+				pdf_sources = infiles_original
+
+			cmd = [ "img2pdf", "-o", self.pdf_filename ]
+			if "img2pdf_options" in self._profile["pdf"]:
+				cmd += self._profile["pdf"]["img2pdf_options"]
+			cmd += infiles_original
+			subprocess.run(cmd)
+
+	def _verify_pdf(self):
+		if self.create_pdf and os.path.exists(self.pdf_filename):
+			raise FileExistsError(f"Refusing to overwrite: {self.pdf_filename}")
+
+	def _determine_autopage(self):
+		for page_no in range(1000, 0, -1):
+			filename = self._get_destination_filename(page_no)
+			if os.path.exists(filename):
+				return page_no
+		return 0
+
 	def _verify_prefix(self):
-		for page_no in range(1, 1001):
+		for page_no in range(self._total_pages + 1, 1001):
 			filename = self._get_destination_filename(page_no)
 			if os.path.exists(filename):
 				raise FileExistsError(f"Image \"{filename}\" already exist. Refusing to overwrite it.")
@@ -182,15 +269,27 @@ class ScanImagesApplication():
 		self._check_config()
 		self._config = self._read_config()
 		self._profile = self._get_profile()
+		self._verify_pdf()
 		self._scanrun_uuid = str(uuid.uuid4())
-		self._verify_prefix()
-		self._total_pages = 0
+		if self._args.start_page == "auto":
+			self._total_pages = self._determine_autopage()
+		else:
+			self._total_pages = self._args.start_page - 1
+			self._verify_prefix()
 		self._scan_loop()
+
+def auto_int(text):
+	if text.lower().strip() == "auto":
+		return "auto"
+	else:
+		return int(text)
 
 parser = FriendlyArgumentParser(description = "Simple scanning application.")
 parser.add_argument("--create-config", action = "store_true", help = "Create example configuration file if it does not yet exist.")
 parser.add_argument("-p", "--prefix", metavar = "filename", default = "scanpage", help = "Prefix to use for scanned pages. Defaults to %(default)s.")
 parser.add_argument("-c", "--config", metavar = "filename", default = "~/.config/jbin/scanimages.json", help = "Configuration filename to use. Defaults to %(default)s.")
+parser.add_argument("-s", "--start-page", metavar = "pageno", type = auto_int, default = 1, help = "Page number to use when starting scanning. Defaults to %(default)d. May be the keyword 'auto' to automatically detect how many pages have been scanned.")
+parser.add_argument("--preserve-tempfiles", action = "store_true", help = "Do not delete raw temporary files. Useful for tweaking ImageMagick parameters.")
 parser.add_argument("-v", "--verbose", action = "count", default = 0, help = "Increases verbosity. Can be specified multiple times to increase.")
 parser.add_argument("profile", metavar = "profile", type = str, nargs = "?", help = "Name of scanning profile. Defaults to 'default' if there is more than one profile present.")
 args = parser.parse_args(sys.argv[1:])
