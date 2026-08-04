@@ -23,15 +23,22 @@
 import os
 import sys
 import json
+import uuid
+import contextlib
+import datetime
 import subprocess
 import collections
-import tempfile
-import shutil
+import socket
+import time
+import signal
+import multiprocessing
+import concurrent.futures
 from FriendlyArgumentParser import FriendlyArgumentParser
 
 class ScanImagesApplication():
 	def __init__(self, args):
 		self._args = args
+		self._batch_id = 0
 
 	@property
 	def config_filename(self):
@@ -47,11 +54,10 @@ class ScanImagesApplication():
 			else:
 				return "default"
 
-	@property
-	def profile(self):
+	def _get_profile(self):
 		if self.profile_name not in self._config:
-			raise KeyError(f"Configuration file \"{self.config_filename}\" does not contain any profile named \"{self.profile_name}\"")
-
+			raise KeyError(f"Configuration file \"{self.config_filename}\" does not contain any profile named \"{self.profile_name}\". Available profiles: {', '.join(sorted(self._config))}")
+		return self._config[self.profile_name]
 
 	def _read_config(self):
 		with open(self.config_filename) as f:
@@ -74,7 +80,7 @@ class ScanImagesApplication():
 			))),
 			("foo", collections.OrderedDict((
 				("device",				"multipager:001"),
-				("format",				"png"),
+				("format",				"jpg"),
 				("options",				[ "--resolution", "150", "--mode", "Gray", "-x", "210", "-y", "297" ]),
 				("multipage",			True),
 			))),
@@ -84,63 +90,109 @@ class ScanImagesApplication():
 			f.write("\n")
 		print(f"Created configuration: {self.config_filename}")
 
+	def _execute_job(self, job: dict):
+		comment = json.dumps(job["metadata"])
+		cmd = [ "convert", "-comment", comment, job["src"], job["dst"] ]
+		run_result = subprocess.run(cmd, start_new_session = True)
+		if run_result.returncode != 0:
+			print(f"Warning: conversion failed with returncode {run_result.returncode}, file is probably not saved! Command was: {' '.join(cmd)}")
+		#subprocess.run([ "sleep", "10" ], start_new_session = True)
+		os.unlink(job["src"])
+		with contextlib.suppress(OSError):
+			os.rmdir(os.path.dirname(job["src"]))
+		self._job_count -= 1
+
+	def _get_destination_filename(self, page_no: int):
+		destination_filename = f"{self._args.prefix}_{page_no:03d}.{self._profile['format']}"
+		return destination_filename
+
+	def _scan_next_batch(self):
+		self._batch_id += 1
+		input(f"{self._total_pages} pages so far. Press ENTER to scan batch {self._batch_id} or press Ctrl-C to exit...")
+
+		batch_uuid = str(uuid.uuid4())
+		metadata = {
+			"scanrun_uuid": self._scanrun_uuid,
+			"batch_uuid": batch_uuid,
+			"batch_id": self._batch_id,
+			"created_utc": datetime.datetime.now(datetime.UTC).isoformat(),
+			"hostname": socket.gethostname(),
+			"scan_device": self._profile["device"],
+		}
+
+		source_dir = f"/tmp/scanimages/{self._scanrun_uuid}_{self._batch_id:03d}"
+		os.makedirs(source_dir)
+
+		cmd = [ "scanimage" ]
+		cmd += [ "--device", self._profile["device"] ]
+		cmd += [ "--format", "png" ]
+		if self._profile.get("multipage", False):
+			cmd += [ f"--batch={source_dir}/source_%05d.png" ]
+		else:
+			cmd += [ "-o", "{source_dir}/source.png" ]
+		cmd += self._profile.get("options", [ ])
+		returncode = subprocess.run(cmd, check = False)
+
+		scanned_source_files = [ f"{source_dir}/{filename}" for filename in sorted(os.listdir(source_dir)) ]
+		print(f"Batch {self._batch_id} contained {len(scanned_source_files)} files: now have {self._total_pages + len(scanned_source_files)} total.")
+
+		for (target_page_no, scanned_source_file) in enumerate(scanned_source_files, self._total_pages + 1):
+			metadata["page_no"] = target_page_no
+			job = {
+				"src": scanned_source_file,
+				"dst": self._get_destination_filename(target_page_no),
+				"metadata": dict(metadata),
+			}
+			self._tpe.submit(self._execute_job, job)
+		self._job_count += len(scanned_source_files)
+		self._total_pages += len(scanned_source_files)
+
+	def _scan_loop(self):
+		with concurrent.futures.ThreadPoolExecutor(max_workers = multiprocessing.cpu_count()) as self._tpe:
+			try:
+				while True:
+					self._scan_next_batch()
+			except KeyboardInterrupt:
+				# Ignore subsequent Ctrl-C so we may finish processing images!
+				signal.signal(signal.SIGINT, signal.SIG_IGN)
+				print()
+
+			last_job_count = None
+			while self._job_count > 0:
+				current_job_count = self._job_count
+				if (current_job_count > 0) and (last_job_count != current_job_count):
+					print(f"Exiting, please wait for {current_job_count} remaining image conversions to finish...")
+					last_job_count = current_job_count
+				time.sleep(0.25)
+			self._tpe.shutdown(wait = True, cancel_futures = False)
+		with contextlib.suppress(OSError):
+			os.rmdir("/tmp/scanimages")
+
+	def _verify_prefix(self):
+		for page_no in range(1, 1001):
+			filename = self._get_destination_filename(page_no)
+			if os.path.exists(filename):
+				raise FileExistsError(f"Image \"{filename}\" already exist. Refusing to overwrite it.")
+
 	def run(self):
+		self._job_count = 0
 		if self._args.create_config:
 			self._create_config()
 			return 0
 		self._check_config()
 		self._config = self._read_config()
-		self._profile = self.profile
-		print(self._profile)
+		self._profile = self._get_profile()
+		self._scanrun_uuid = str(uuid.uuid4())
+		self._verify_prefix()
+		self._total_pages = 0
+		self._scan_loop()
 
 parser = FriendlyArgumentParser(description = "Simple scanning application.")
 parser.add_argument("--create-config", action = "store_true", help = "Create example configuration file if it does not yet exist.")
+parser.add_argument("-p", "--prefix", metavar = "filename", default = "scanpage", help = "Prefix to use for scanned pages. Defaults to %(default)s.")
 parser.add_argument("-c", "--config", metavar = "filename", default = "~/.config/jbin/scanimages.json", help = "Configuration filename to use. Defaults to %(default)s.")
 parser.add_argument("-v", "--verbose", action = "count", default = 0, help = "Increases verbosity. Can be specified multiple times to increase.")
 parser.add_argument("profile", metavar = "profile", type = str, nargs = "?", help = "Name of scanning profile. Defaults to 'default' if there is more than one profile present.")
 args = parser.parse_args(sys.argv[1:])
 
 ScanImagesApplication(args).run()
-sys.exit(0)
-
-
-
-file_format = os.path.splitext(config["filename"])[1].lstrip(".")
-dev_str = config.get("device", "default device")
-pages_scanned = 0
-while True:
-	multipage = config.get("multipage", False)
-	input("%d pages scanned so far. Ready to scan next %s on %s (mode %s with %d dpi)? Press ENTER to continue..." % (pages_scanned, "batch" if multipage else "page", dev_str, config["mode"], config["resolution"]))
-	with tempfile.TemporaryDirectory() as tmpdir:
-		cmd = [ "scanimage" ]
-		cmd += [ "--format=%s" % (file_format) ]
-		if "device" in config:
-			cmd += [ "-d", config["device"] ]
-		cmd += [ "--resolution", str(config["resolution"]), "--mode", config["mode"] ]
-		if "source" in config:
-			cmd += [ "--source=%s" % (config["source"]) ]
-		if "offset_mm" in config:
-			cmd += [ "-l", str(config["offset_mm"][0]), "-t", str(config["offset_mm"][1]) ]
-		if "size_mm" in config:
-			cmd += [ "-x", str(config["size_mm"][0]), "-y", str(config["size_mm"][1]) ]
-		if config.get("include_page_size"):
-			cmd += [ "--page-width=%s" % (config["size_mm"][0]), "--page-height=%s" % (config["size_mm"][1]) ]
-		if config.get("multipage"):
-			cmd += [ "--batch=%s/output%%05d.%s" % (tmpdir, file_format) ]
-		else:
-			cmd += [ "-o", "%s/output.%s" % (tmpdir, file_format) ]
-
-		next_filename = config["filename"] % (pages_scanned + 1)
-		try:
-			print("Scanning: %s" % (next_filename))
-			subprocess.check_call(cmd)
-		except subprocess.CalledProcessError as e:
-			print("Failed scan: %s" % (e))
-
-		filenames = sorted(os.listdir(tmpdir))
-		print("Scanned %d page(s)." % (len(filenames)))
-		for filename in filenames:
-			src_filename = "%s/%s" % (tmpdir, filename)
-			dst_filename = config["filename"] % (pages_scanned + 1)
-			shutil.move(src_filename, dst_filename)
-			pages_scanned += 1
