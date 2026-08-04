@@ -241,7 +241,7 @@ class ScanImagesApplication():
 			cmd = [ "img2pdf", "-o", self.pdf_filename ]
 			if "img2pdf_options" in self._profile["pdf"]:
 				cmd += self._profile["pdf"]["img2pdf_options"]
-			cmd += infiles_original
+			cmd += pdf_sources
 			subprocess.run(cmd)
 
 	def _verify_pdf(self):
