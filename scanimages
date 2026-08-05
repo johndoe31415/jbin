@@ -202,7 +202,7 @@ class ScanImagesApplication():
 				print()
 
 			self._wait_jobs_finish("Exiting, converting remaining pages")
-			if self.create_pdf:
+			if self.create_pdf and (self._total_pages > 0):
 				self._do_create_pdf()
 			self._tpe.shutdown(wait = True, cancel_futures = False)
 		with contextlib.suppress(OSError):
