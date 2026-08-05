@@ -180,3 +180,7 @@ autocmd FileType rust autocmd BufWritePre <buffer> :%s/\s\+$//e
 
 " Allow pasting with middle mouse button
 set clipboard=unnamedplus
+
+" When backupcopy=auto this may mess with inotifywait. Set it to 'yes'
+" instead.
+set backupcopy=yes
