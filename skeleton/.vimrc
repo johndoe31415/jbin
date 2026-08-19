@@ -178,6 +178,9 @@ autocmd FileType json autocmd BufWritePre <buffer> :%s/\s\+$//e
 autocmd FileType xml autocmd BufWritePre <buffer> :%s/\s\+$//e
 autocmd FileType rust autocmd BufWritePre <buffer> :%s/\s\+$//e
 
+" Do not enforce text width of 78 characters for text files
+autocmd FileType text setlocal textwidth=0
+
 " Allow pasting with middle mouse button
 set clipboard=unnamedplus
 
