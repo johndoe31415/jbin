@@ -751,3 +751,6 @@ SOUND_POWER_SAVE_ON_BAT=0
 - Install on Ubuntu, enable i386 libs: sudo dpkg --add-architecture i386
 - Disable Proton DXVK (workaround Radeon RX5700 bug/crashes): `PROTON_USE_WINED3D=1 %command%`
 - Make game appear on right monitor: `gamescope -f --prefer-output DisplayPort-0 -W 1920 -H 1080 -w 1920 -h 1080 -- %command%`
+
+## Raspberry Pi
+Force HDMI monitor, add to /boot/firmware/cmdline.txt: video=HDMI-A-1:1920x1080@60D vc4.force_hotplug=1
