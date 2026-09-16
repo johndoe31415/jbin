@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 #	jbin - Joe's miscellaneous scripts, tools and configs
 #	stopwatch: Show a command-line timer
-#	Copyright (C) 2022-2025 Johannes Bauer
+#	Copyright (C) 2022-2026 Johannes Bauer
 #
 #	This file is part of jbin.
 #
@@ -33,10 +33,12 @@ class StopWatch():
 		self._t0 = time.time()
 		self._tsum = 0
 		self._notifications = [ ]
-		for value in self._args.sound:
+		for (time_mark, sound_file) in self._args.sound:
 			if not self._args.notification_secs:
-				value *= 60
-			self._notifications.append(value)
+				time_mark *= 60
+			if sound_file is None:
+				sound_file = self._args.default_sound
+			self._notifications.append((time_mark, sound_file))
 		self._notifications.sort()
 
 	@property
@@ -80,17 +82,17 @@ class StopWatch():
 		else:
 			return None
 
-	def _play_notification(self):
-		subprocess.Popen([ "mpv", self._args.notification_sound ], stdout = subprocess.DEVNULL, stderr = subprocess.DEVNULL)
+	def _play_notification(self, soundfile: str):
+		subprocess.Popen([ "mpv", soundfile ], stdout = subprocess.DEVNULL, stderr = subprocess.DEVNULL)
 
 	def _notify(self):
 		now = self.seconds
 		while len(self._notifications) > 0:
-			next_at = self._notifications[0]
+			(next_at, soundfile) = self._notifications[0]
 			if now >= next_at:
 				# Notify!
 				self._notifications.pop(0)
-				self._play_notification()
+				self._play_notification(soundfile)
 			else:
 				break
 
@@ -121,10 +123,18 @@ class StopWatch():
 			print()
 			print(f"End time: {self._fmt_now()} -- time taken {self._fmt_secs(self.seconds)}")
 
+def _time_sound_value(text):
+	if ":" not in text:
+		(time_mark, sound_file) = (int(text), None)
+	else:
+		(time_mark, sound_file) = text.split(":", maxsplit = 1)
+		time_mark = int(time_mark)
+	return (time_mark, sound_file)
+
 parser = FriendlyArgumentParser(description = "Command line stopwatch.")
 parser.add_argument("--notification-secs", action = "store_true", help = "Instead of minutes, use seconds for the notification command line option.")
-parser.add_argument("-s", "--sound", metavar = "minutes", type = int, action = "append", default = [ ], help = "Play a notification sound at this minute mark. Can be used multiple times.")
-parser.add_argument("-n", "--notification-sound", metavar = "file", default = "/usr/share/sounds/freedesktop/stereo/complete.oga", help = "Notification sound to play when mark is hit. Defaults to %(default)s.")
+parser.add_argument("-s", "--sound", metavar = "secs/mins", type = _time_sound_value, action = "append", default = [ ], help = "Play a notification sound at this second/minute mark. Can be used multiple times. Can also be used with a \":\" sign to indicate a special sound to play at this mark (e.g., \"15:halftime.ogg\")")
+parser.add_argument("-n", "--default-sound", metavar = "file", default = "/usr/share/sounds/freedesktop/stereo/complete.oga", help = "Default notification sound to play when mark is hit. Defaults to %(default)s.")
 args = parser.parse_args(sys.argv[1:])
 
 StopWatch(args).run()
