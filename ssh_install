@@ -32,7 +32,7 @@ else
 	PORT=22
 fi
 SSHDIR="${HOME}/.ssh/"
-SSHPUBKEY="${SSHDIR}id_ed25519.pub"
+SSHPUBKEY="${SSHDIR}id_ecdsa.pub"
 LOGFILE="${SSHDIR}install.log"
 if [ ! -d "$SSHDIR" ]; then
 	echo "Local ssh directory $SSHDIR does not exist."
@@ -47,7 +47,7 @@ KEYLEN=`echo "$PUBKEYINFO" | awk '{print $1}'`
 KEYTYPE=`echo "$PUBKEYINFO" | awk '{print $4}'`
 
 KEYCHECK=0
-if [ "$KEYTYPE" == "(ED25519)" ] && [ "$KEYLEN" == "256" ]; then
+if [ "$KEYTYPE" == "(ECDSA)" ] && [ "$KEYLEN" == "384" ]; then
 	KEYCHECK=1
 fi
 if [ "$KEYCHECK" != "1" ]; then
@@ -56,7 +56,7 @@ if [ "$KEYCHECK" != "1" ]; then
 	exit 1
 fi
 
-cat "${HOME}/.ssh/id_ed25519.pub" | ssh -p "$PORT" "$1" 'mkdir "${HOME}/.ssh" >/dev/null 2>&1; chmod 700 "${HOME}/.ssh"; cat >>"${HOME}/.ssh/authorized_keys"; chmod 600 "${HOME}/.ssh/authorized_keys"; chmod 600 "${HOME}/.ssh/authorized_keys"'
+cat "${SSHPUBKEY}" | ssh -p "$PORT" "$1" 'mkdir "${HOME}/.ssh" >/dev/null 2>&1; chmod 700 "${HOME}/.ssh"; cat >>"${HOME}/.ssh/authorized_keys"; chmod 600 "${HOME}/.ssh/authorized_keys"; chmod 600 "${HOME}/.ssh/authorized_keys"'
 result="$?"
 
 isodate=`/bin/date +'%Y-%m-%d %H:%M:%S'`
