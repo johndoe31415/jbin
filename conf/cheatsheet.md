@@ -97,6 +97,28 @@ WantedBy=default.target
   * systemctl --user enable simple
   * loginctl enable-linger joe
 
+
+## Use systemd to do simple "rc.local" style tasks
+  * export RUNAS="root"; mkdir -p /root/.local/bin; echo '#!/bin/bash' >/root/.local/bin/rc.local.${RUNAS}; chmod +x /root/.local/bin/rc.local.${RUNAS}; cat >/etc/systemd/system/rc-local-${RUNAS}.service
+
+```
+[Unit]
+Description=rc.local for user ${RUNAS}
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/root/.local/bin/rc.local.${RUNAS}
+WorkingDirectory=/
+User=${RUNAS}
+Group=${RUNAS}
+
+[Install]
+WantedBy=multi-user.target
+```
+
+  * sed -i 's/${RUNAS}/'${RUNAS}'/g;' /etc/systemd/system/rc-local-${RUNAS}.service; systemctl daemon-reload; systemctl enable rc-local-${RUNAS}.service
+
 ## Postgres setup
   * CREATE DATABASE foodb;
   * CREATE USER foouser WITH ENCRYPTED PASSWORD 'foopass';
