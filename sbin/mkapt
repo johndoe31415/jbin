@@ -24,6 +24,7 @@ import sys
 import collections
 import textwrap
 import datetime
+import subprocess
 from FriendlyArgumentParser import FriendlyArgumentParser
 
 ReleaseDefinition = collections.namedtuple("ReleaseDefinition", [ "short_name", "long_name", "released" ])
@@ -132,24 +133,15 @@ def query_list(prompt, options, default_option = None):
 	options = [ (option, option) for option in options ]
 	return query(prompt, options, default_option)
 
-default_distro = None
-with open("/etc/os-release") as f:
-	os_release = f.read()
-if "Ubuntu" in os_release:
-	default_distro = "Ubuntu"
 
-distro = query_list("Distribution", [ distro["name"] for distro in definitions ], default_option = default_distro)
+proc = subprocess.run([ "lsb_release", "-is" ], check = True, stdout = subprocess.PIPE)
+distribution = proc.stdout.decode("utf-8").strip()
+
+distro = query_list("Distribution", [ distro["name"] for distro in definitions ], default_option = distribution)
 definition = defs_by_name[distro]
 
-with open("/etc/apt/sources.list") as f:
-	sources_lst = f.read()
-
-# Determine which release we're at right now
-default_release = None
-for release in definition["releases"]:
-	if release.short_name in sources_lst:
-		default_release = release.short_name
-		break
+proc = subprocess.run([ "lsb_release", "-cs" ], check = True, stdout = subprocess.PIPE)
+codename = proc.stdout.decode("utf-8").strip()
 
 # Then determine which releases we want to show. We show everything newer than
 # our current release other than unreleased. We show everything that is less
