@@ -88,7 +88,7 @@ definitions = [
 #			ReleaseDefinition("duke", "N/A"),
 		],
 		"mirrors": [
-			"https://ftp.de.debian.org/debian/",
+			"http://ftp.de.debian.org/debian/",
 		],
 		"template": """
 			deb {variables['mirror']} {variables['release']} main contrib non-free non-free-firmware
