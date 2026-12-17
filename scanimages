@@ -173,7 +173,7 @@ class ScanImagesApplication():
 		if self._profile.get("multipage", False):
 			cmd += [ f"--batch={source_dir}/source_%05d.png" ]
 		else:
-			cmd += [ "-o", "{source_dir}/source.png" ]
+			cmd += [ "-o", f"{source_dir}/source.png" ]
 		cmd += self._profile.get("scanimage_options", [ ])
 		returncode = subprocess.run(cmd, check = False)
 
