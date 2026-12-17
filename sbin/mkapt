@@ -27,7 +27,7 @@ import datetime
 import subprocess
 from FriendlyArgumentParser import FriendlyArgumentParser
 
-ReleaseDefinition = collections.namedtuple("ReleaseDefinition", [ "short_name", "long_name", "released" ])
+ReleaseDefinition = collections.namedtuple("ReleaseDefinition", [ "codename", "long_name", "released" ])
 
 definitions = [
 	{
@@ -141,7 +141,7 @@ distro = query_list("Distribution", [ distro["name"] for distro in definitions ]
 definition = defs_by_name[distro]
 
 proc = subprocess.run([ "lsb_release", "-cs" ], check = True, stdout = subprocess.PIPE)
-codename = proc.stdout.decode("utf-8").strip()
+current_codename = proc.stdout.decode("utf-8").strip()
 
 # Then determine which releases we want to show. We show everything newer than
 # our current release other than unreleased. We show everything that is less
@@ -155,7 +155,7 @@ past_time_tuple = (past_time_month // 12, (past_time_month % 12) + 1)
 shown_releases = [ ]
 show_remaining = False
 for release in definition["releases"]:
-	if release.short_name == default_release:
+	if release.codename == current_codename:
 		show_remaining = True
 	if release.released > now_time_tuple:
 		# Not yet released
@@ -164,8 +164,8 @@ for release in definition["releases"]:
 		shown_releases.append(release)
 
 print()
-release_query = [ (release.short_name, f"{release.short_name} ({release.long_name})") for release in shown_releases ]
-release = query("Release", release_query, default_option = default_release)
+release_query = [ (release.codename, f"{release.codename} ({release.long_name})") for release in shown_releases ]
+release = query("Release", release_query, default_option = current_codename)
 
 print()
 mirror = query_list("Mirror", definition["mirrors"], default_option = definition["mirrors"][0])
